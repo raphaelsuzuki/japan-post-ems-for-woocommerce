@@ -2,8 +2,8 @@
 /**
  * Dated EMS rate book.
  *
- * The method uses the newest table whose effective_from is on or before the
- * store's current date. Zones are shared. The suspended list is independent
+ * The method uses the newest table whose effective_from is on or before
+ * today's date in Japan (Asia/Tokyo). Zones are shared. The suspended list is independent
  * of the rate revision: it is the destinations this plugin would otherwise
  * price, where Japan Post's availability chart marks EMS not acceptable.
  *
@@ -50,7 +50,7 @@ if (!function_exists('japan_post_ems_select_table')) {
      * Pick the newest rate table effective on a Y-m-d date.
      *
      * @param array  $tables Dated tables with effective_from and rates.
-     * @param string $today  Store-local date, Y-m-d.
+     * @param string $today  Japan-local date, Y-m-d.
      * @return array|null
      */
     function japan_post_ems_select_table(array $tables, $today)
@@ -68,6 +68,60 @@ if (!function_exists('japan_post_ems_select_table')) {
             }
         }
         return $selected;
+    }
+}
+
+if (!function_exists('japan_post_ems_quotation_date')) {
+    /**
+     * Calendar date Japan Post uses for a rate change.
+     *
+     * @param DateTimeInterface|null $now Instant to convert. Null means the current instant.
+     * @return string Y-m-d in Asia/Tokyo.
+     */
+    function japan_post_ems_quotation_date($now = null)
+    {
+        $tokyo = new DateTimeZone('Asia/Tokyo');
+        if ($now instanceof DateTimeInterface) {
+            $moment = new DateTimeImmutable($now->format('c'));
+            return $moment->setTimezone($tokyo)->format('Y-m-d');
+        }
+        return (new DateTimeImmutable('now', $tokyo))->format('Y-m-d');
+    }
+}
+
+if (!function_exists('japan_post_ems_currency_accepted')) {
+    /**
+     * EMS costs in this plugin are Japanese yen.
+     *
+     * @param mixed $currency Store currency code.
+     * @return bool
+     */
+    function japan_post_ems_currency_accepted($currency)
+    {
+        return 'JPY' === strtoupper(trim((string) $currency));
+    }
+}
+
+if (!function_exists('japan_post_ems_package_weight_is_missing')) {
+    /**
+     * True when any shipped item has no positive numeric weight.
+     *
+     * An empty list is missing too: there is nothing to weigh.
+     *
+     * @param array $weights Raw product weights, one per shipped line.
+     * @return bool
+     */
+    function japan_post_ems_package_weight_is_missing(array $weights)
+    {
+        if (array() === $weights) {
+            return true;
+        }
+        foreach ($weights as $weight) {
+            if (!is_numeric($weight) || (float) $weight <= 0) {
+                return true;
+            }
+        }
+        return false;
     }
 }
 
