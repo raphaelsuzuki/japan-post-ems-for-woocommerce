@@ -5,16 +5,19 @@
 ## Features
 
 * **Supports multiple zones:** Calculates shipping costs based on predefined zones (First Zone, Second Zone, etc. Check them all on [https://www.post.japanpost.jp/int/ems/country/all_en.html](https://www.post.japanpost.jp/int/ems/country/all_en.html)).
-* **Weight-based pricing:** Calculates shipping costs based on the weight of the items in the cart.
-* **Overweight handling:** Displays an error message and disables the shipping method if the package weight exceeds the shipping limits.
+* **Dated rates:** Uses the Japan Post chart in force on the store date. On 2027-02-01 it switches to the revised 1 kg brackets (the Zone 3/4 special surcharge ends with that revision) without a plugin update.
+* **Suspensions:** EMS is not offered for destinations the [availability chart](https://www.post.japanpost.jp/service/send/oversea/information/overview_en.html) marked not acceptable on 11 December 2026, when those destinations are otherwise in a zone.
+* **Weight unit conversion:** Automatically converts your store's weight units (kg, lbs, oz, g) to the grams required for EMS rate calculation.
+* **Optimized performance:** Uses a lightweight data structure for fast rate lookups.
+* **Internationalization:** Ready for translation into other languages.
 * **Easy configuration:** Basic settings can be configured within the WooCommerce Shipping settings.
 
 ## Roadmap
 
-* **Suppor for Cool EMS.**
+* **Support for Cool EMS.**
 * **Better user notices.**
 * **Delivery time estimates.**
-* **Fine tuned configurations.**
+* **Admin UI for rate overrides.**
 
 ## Installation
 
@@ -38,7 +41,17 @@
 
 ## Notes
 
-Prices are denominated in yen, while weights are measured in kilograms.
+*   **Prices** are denominated in Japanese Yen (JPY).
+*   **Weights** are handled in grams internally, but the plugin automatically converts your store's weight units for calculation.
+*   **Overrides:** `japan_post_ems_rates` receives the rate book (`zones`, `tables`, `suspended`) and should return the book to use.
+
+## Changelog
+
+### 0.3.0
+
+* Select the EMS table by date, and include the 2027-02-01 revision.
+* Hide EMS for destinations suspended on the 11 December 2026 availability chart.
+* Load translations on `init`.
 
 ## Support
 
