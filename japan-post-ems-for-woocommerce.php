@@ -3,7 +3,7 @@
  * Plugin Name: Japan Post EMS for WooCommerce
  * Plugin URI: https://github.com/raphaelsuzuki/japan-post-ems-for-woocommerce/
  * Description: Adds Japan Post's EMS rates for WooCommerce
- * Version: 0.3.1
+ * Version: 0.3.2
  * Author: Raphael Suzuki
  * Author URI: https://github.com/raphaelsuzuki/
  * License: GPLv3
@@ -44,11 +44,6 @@ function japan_post_ems_currency_admin_notice()
 
     $currency = get_option('woocommerce_currency');
     if (japan_post_ems_currency_accepted($currency)) {
-        return;
-    }
-
-    $settings = get_option('woocommerce_japan_post_ems_settings', array());
-    if (is_array($settings) && isset($settings['enabled']) && 'no' === $settings['enabled']) {
         return;
     }
 
@@ -95,23 +90,33 @@ function initialize_japan_post_ems()
         /**
          * Constructor for the shipping class.
          *
+         * @param int    $instance_id Instance id from the shipping zone, or 0.
          * @param string $id          Unique ID for the shipping method.
          * @param string $title       Title for the shipping method.
          * @param string $description Description for the shipping method.
          */
-        public function __construct($id, $title, $description)
+        public function __construct($instance_id, $id, $title, $description)
         {
             $this->id = $id;
             $this->method_title = __($title, 'japan-post-ems');
             $this->method_description = __($description, 'japan-post-ems');
+            $this->supports = array(
+                'shipping-zones',
+                'instance-settings',
+                'instance-settings-modal',
+            );
 
             $this->init_form_fields();
-            $this->init_settings();
+            $this->instance_form_fields = $this->form_fields;
+
+            // WooCommerce passes the zone instance id as the constructor argument.
+            parent::__construct($instance_id);
+
+            $this->enabled = $this->get_option('enabled');
+            $this->title = $this->get_option('title');
 
             // Load the dated rate book. Filters are applied per calculation.
             $this->data = include plugin_dir_path(__FILE__) . 'includes/rate-tables.php';
-
-            add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
         }
 
         /**
@@ -172,6 +177,10 @@ function initialize_japan_post_ems()
 
             if (!$zone_key || !isset($table['rates'][$zone_key])) {
                 return; // Country not supported or no rates defined.
+            }
+
+            if (empty($package['contents']) || !is_array($package['contents'])) {
+                return;
             }
 
             $line_weights = $this->get_line_weights($package);
@@ -323,14 +332,6 @@ function initialize_japan_post_ems()
             }
         }
 
-        /**
-         * Process admin options for the shipping method.
-         */
-        public function process_admin_options()
-        {
-            parent::process_admin_options();
-            $this->init_settings();
-        }
     }
 
     /**
@@ -340,10 +341,13 @@ function initialize_japan_post_ems()
     {
         /**
          * Constructor.
+         *
+         * @param int $instance_id Instance id from the shipping zone, or 0.
          */
-        public function __construct()
+        public function __construct($instance_id = 0)
         {
             parent::__construct(
+                $instance_id,
                 'japan_post_ems',
                 'Japan Post EMS',
                 'Adds Japan Post EMS shipping method for WooCommerce'

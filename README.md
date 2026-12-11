@@ -24,9 +24,9 @@
 1. **Download:** Download the plugin ZIP file.
 2. **Upload:** Upload the ZIP file to your WordPress site and activate the plugin.
 3. **Configure:** 
-    * Go to **WooCommerce > Settings > Shipping > Japan Post EMS**.
-    * Check Enable/Disable to enable or disable it.
-    * Change the title if the default doesn't suit your store.
+    * Go to **WooCommerce > Settings > Shipping** and open a shipping zone.
+    * Add **Japan Post EMS**.
+    * Use the zone row to enable or disable that instance, and **Edit** to change the title shown at checkout.
     * **Important:** You need to configure selling and shipping locations in **WooCommerce > Settings > General**.
     * No other configuration needed.
   
@@ -46,6 +46,11 @@
 *   **Overrides:** `japan_post_ems_rates` receives the rate book (`zones`, `tables`, `suspended`) and should return the book to use.
 
 ## Changelog
+
+### 0.3.2
+
+* Configure EMS per shipping zone: enable, disable, and rename each instance from the zone row.
+* Skip the missing-weight notice when a package has no contents.
 
 ### 0.3.1
 
