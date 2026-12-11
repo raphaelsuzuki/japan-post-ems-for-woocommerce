@@ -3,7 +3,7 @@
  * Plugin Name: Japan Post EMS for WooCommerce
  * Plugin URI: https://github.com/raphaelsuzuki/japan-post-ems-for-woocommerce/
  * Description: Adds Japan Post's EMS rates for WooCommerce
- * Version: 0.3.0
+ * Version: 0.3.1
  * Author: Raphael Suzuki
  * Author URI: https://github.com/raphaelsuzuki/
  * License: GPLv3
@@ -25,6 +25,42 @@ add_action('init', 'japan_post_ems_load_textdomain');
 function japan_post_ems_load_textdomain()
 {
     load_plugin_textdomain('japan-post-ems', false, dirname(plugin_basename(__FILE__)) . '/languages/');
+}
+
+add_action('admin_notices', 'japan_post_ems_currency_admin_notice');
+
+/**
+ * Warn in wp-admin when EMS is hidden because the store currency is not yen.
+ */
+function japan_post_ems_currency_admin_notice()
+{
+    if (!class_exists('WooCommerce') || !current_user_can('manage_woocommerce')) {
+        return;
+    }
+
+    if (!function_exists('japan_post_ems_currency_accepted')) {
+        include plugin_dir_path(__FILE__) . 'includes/rate-tables.php';
+    }
+
+    $currency = get_option('woocommerce_currency');
+    if (japan_post_ems_currency_accepted($currency)) {
+        return;
+    }
+
+    $settings = get_option('woocommerce_japan_post_ems_settings', array());
+    if (is_array($settings) && isset($settings['enabled']) && 'no' === $settings['enabled']) {
+        return;
+    }
+
+    echo '<div class="notice notice-warning"><p>';
+    echo esc_html(
+        sprintf(
+            /* translators: %s: store currency code */
+            __('Japan Post EMS rates are in Japanese yen. The store currency is %s, so the method is hidden at checkout.', 'japan-post-ems'),
+            $currency ? $currency : __('unset', 'japan-post-ems')
+        )
+    );
+    echo '</p></div>';
 }
 
 /**
@@ -110,10 +146,14 @@ function initialize_japan_post_ems()
                 return;
             }
 
+            if (!japan_post_ems_currency_accepted(get_option('woocommerce_currency'))) {
+                return;
+            }
+
             $book = $this->get_rate_book();
             $table = japan_post_ems_select_table(
                 isset($book['tables']) && is_array($book['tables']) ? $book['tables'] : array(),
-                current_time('Y-m-d')
+                japan_post_ems_quotation_date()
             );
             if (null === $table) {
                 return;
@@ -132,6 +172,12 @@ function initialize_japan_post_ems()
 
             if (!$zone_key || !isset($table['rates'][$zone_key])) {
                 return; // Country not supported or no rates defined.
+            }
+
+            $line_weights = $this->get_line_weights($package);
+            if (japan_post_ems_package_weight_is_missing($line_weights)) {
+                $this->add_customer_notice(__('Japan Post EMS needs a weight greater than zero for every item in this shipment.', 'japan-post-ems'));
+                return;
             }
 
             $total_weight_grams = $this->get_package_weight_in_grams($package);
@@ -159,9 +205,7 @@ function initialize_japan_post_ems()
 
             // If we didn't find a match but exceed the last bracket's max.
             if (null === $applied_cost && $is_overweight) {
-                if (is_checkout() && !wc_has_notice(__('The total weight of your order exceeds the maximum limit for Japan Post EMS.', 'japan-post-ems'), 'error')) {
-                    wc_add_notice(__('The total weight of your order exceeds the maximum limit for Japan Post EMS.', 'japan-post-ems'), 'error');
-                }
+                $this->add_customer_notice(__('The total weight of your order exceeds the maximum limit for Japan Post EMS.', 'japan-post-ems'));
                 return;
             }
 
@@ -213,6 +257,41 @@ function initialize_japan_post_ems()
                 }
             }
             return false;
+        }
+
+        /**
+         * Add one customer-facing error, including on the cart page.
+         *
+         * @param string $message Notice text.
+         */
+        private function add_customer_notice($message)
+        {
+            if (!wc_has_notice($message, 'error')) {
+                wc_add_notice($message, 'error');
+            }
+        }
+
+        /**
+         * Raw weights for shipped lines, before unit conversion.
+         *
+         * @param array $package Shipping package information.
+         * @return array
+         */
+        private function get_line_weights($package)
+        {
+            $weights = array();
+            if (empty($package['contents']) || !is_array($package['contents'])) {
+                return $weights;
+            }
+            foreach ($package['contents'] as $item) {
+                if (empty($item['quantity'])) {
+                    continue;
+                }
+                $weights[] = (isset($item['data']) && is_object($item['data']) && method_exists($item['data'], 'get_weight'))
+                    ? $item['data']->get_weight()
+                    : '';
+            }
+            return $weights;
         }
 
         /**

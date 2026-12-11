@@ -92,6 +92,48 @@ if (null !== $before_any) {
     japan_post_ems_fail('A date before 2022-06-01 should match no table.');
 }
 
+$utc = new DateTimeZone('UTC');
+$before_switch = japan_post_ems_quotation_date(new DateTimeImmutable('2027-01-31 14:59:59', $utc));
+$at_switch = japan_post_ems_quotation_date(new DateTimeImmutable('2027-01-31 15:00:00', $utc));
+if ('2027-01-31' !== $before_switch) {
+    japan_post_ems_fail('14:59:59 UTC on 31 January is still 31 January in Japan.');
+}
+if ('2027-02-01' !== $at_switch) {
+    japan_post_ems_fail('15:00:00 UTC on 31 January is 1 February in Japan.');
+}
+$tokyo_table = japan_post_ems_select_table($book['tables'], $at_switch);
+if (!is_array($tokyo_table) || '2027-02-01' !== $tokyo_table['effective_from']) {
+    japan_post_ems_fail('The Japan-local switch instant should select the 2027-02-01 table.');
+}
+
+if (!japan_post_ems_currency_accepted('JPY') || !japan_post_ems_currency_accepted(' jpy ')) {
+    japan_post_ems_fail('JPY should be accepted.');
+}
+foreach (array('USD', 'EUR', '', null) as $currency) {
+    if (japan_post_ems_currency_accepted($currency)) {
+        japan_post_ems_fail('Currency ' . var_export($currency, true) . ' should be refused.');
+    }
+}
+
+$usable = array('0.2', 1, '500');
+$missing_cases = array(
+    array(),
+    array(''),
+    array(null),
+    array(0),
+    array('0'),
+    array('1', ''),
+    array(-1),
+);
+if (japan_post_ems_package_weight_is_missing($usable)) {
+    japan_post_ems_fail('Positive numeric weights should be usable.');
+}
+foreach ($missing_cases as $weights) {
+    if (!japan_post_ems_package_weight_is_missing($weights)) {
+        japan_post_ems_fail('Weights ' . json_encode($weights) . ' should be treated as missing.');
+    }
+}
+
 if (is_array($current)) {
     if (1900 !== $current['rates']['Second Zone'][0]['cost'] || 500 !== $current['rates']['Second Zone'][0]['max']) {
         japan_post_ems_fail('Current Second Zone up to 500 g should be 1900 yen.');

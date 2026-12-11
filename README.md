@@ -5,7 +5,7 @@
 ## Features
 
 * **Supports multiple zones:** Calculates shipping costs based on predefined zones (First Zone, Second Zone, etc. Check them all on [https://www.post.japanpost.jp/int/ems/country/all_en.html](https://www.post.japanpost.jp/int/ems/country/all_en.html)).
-* **Dated rates:** Uses the Japan Post chart in force on the store date. On 2027-02-01 it switches to the revised 1 kg brackets (the Zone 3/4 special surcharge ends with that revision) without a plugin update.
+* **Dated rates:** Uses the Japan Post chart in force on the date in Japan (Asia/Tokyo). On 2027-02-01 it switches to the revised 1 kg brackets (the Zone 3/4 special surcharge ends with that revision) without a plugin update.
 * **Suspensions:** EMS is not offered for destinations the [availability chart](https://www.post.japanpost.jp/service/send/oversea/information/overview_en.html) marked not acceptable on 11 December 2026, when those destinations are otherwise in a zone.
 * **Weight unit conversion:** Automatically converts your store's weight units (kg, lbs, oz, g) to the grams required for EMS rate calculation.
 * **Optimized performance:** Uses a lightweight data structure for fast rate lookups.
@@ -41,11 +41,18 @@
 
 ## Notes
 
-*   **Prices** are denominated in Japanese Yen (JPY).
-*   **Weights** are handled in grams internally, but the plugin automatically converts your store's weight units for calculation.
+*   **Prices** are denominated in Japanese Yen (JPY). The method is hidden when the store currency is not JPY.
+*   **Weights** must be set and greater than zero on every shipped item, or EMS is not offered. Values are converted to grams from the store unit (kg, lbs, oz, or g).
 *   **Overrides:** `japan_post_ems_rates` receives the rate book (`zones`, `tables`, `suspended`) and should return the book to use.
 
 ## Changelog
+
+### 0.3.1
+
+* Hide EMS unless the store currency is JPY, and say so in wp-admin.
+* Hide EMS when a shipped item has no weight greater than zero, and tell the customer on the cart and checkout.
+* Choose the rate table by the date in Japan, not the store timezone.
+* Show the overweight notice on the cart as well as checkout.
 
 ### 0.3.0
 
