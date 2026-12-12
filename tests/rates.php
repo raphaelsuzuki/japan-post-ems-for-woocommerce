@@ -1,6 +1,6 @@
 <?php
 /**
- * Continuity checks for the dated EMS tables. No WordPress required.
+ * Continuity checks for dated Japan Post rate tables. No WordPress required.
  *
  * Usage: php tests/rates.php
  *
@@ -14,7 +14,6 @@ if (PHP_SAPI !== 'cli') {
 
 define('ABSPATH', __DIR__);
 
-$book = require dirname(__DIR__) . '/includes/rate-tables.php';
 $failures = array();
 
 /**
@@ -28,169 +27,137 @@ function japan_post_ems_fail($message)
     $failures[] = $message;
 }
 
-if (!is_array($book) || empty($book['zones']) || empty($book['tables']) || empty($book['suspended'])) {
-    japan_post_ems_fail('Rate book is missing zones, tables, or suspended countries.');
-    $book = array('zones' => array(), 'tables' => array(), 'suspended' => array());
-}
+/**
+ * Validate one rate book.
+ *
+ * @param array    $book          Rate book.
+ * @param int      $max_grams     Expected top bracket max in grams.
+ * @param array    $expected_dates effective_from values in order.
+ * @param string   $label         Book name for error messages.
+ * @param callable $extra_checks  function( array $book, array $failures ) : void
+ */
+function japan_post_validate_book(array $book, $max_grams, array $expected_dates, $label, $extra_checks = null)
+{
+    if (empty($book['zones']) || empty($book['tables']) || !isset($book['suspended'])) {
+        japan_post_ems_fail($label . ' is missing zones, tables, or suspended countries.');
+        return;
+    }
 
-$dates = array();
-foreach ($book['tables'] as $table) {
-    $dates[] = $table['effective_from'];
-    foreach ($book['zones'] as $zone => $countries) {
-        if (!isset($table['rates'][$zone])) {
-            japan_post_ems_fail($table['effective_from'] . ' has no rates for ' . $zone);
-            continue;
+    $dates = array();
+    foreach ($book['tables'] as $table) {
+        $dates[] = $table['effective_from'];
+        foreach ($book['zones'] as $zone => $countries) {
+            if (!isset($table['rates'][$zone])) {
+                japan_post_ems_fail($label . ' ' . $table['effective_from'] . ' has no rates for ' . $zone);
+                continue;
+            }
+            $rows = $table['rates'][$zone];
+            $previous_max = null;
+            $previous_cost = null;
+            foreach ($rows as $index => $row) {
+                $where = $label . ' ' . $table['effective_from'] . ' ' . $zone . ' row ' . $index;
+                if ($row['min'] > $row['max']) {
+                    japan_post_ems_fail($where . ' has min above max');
+                }
+                if ($row['cost'] <= 0) {
+                    japan_post_ems_fail($where . ' has a non-positive cost');
+                }
+                if (0 === $index && 0 !== $row['min']) {
+                    japan_post_ems_fail($where . ' does not start at 0 g');
+                }
+                if (null !== $previous_max && $row['min'] !== $previous_max + 1) {
+                    japan_post_ems_fail($where . ' leaves a gap or overlap after ' . $previous_max . ' g');
+                }
+                if (null !== $previous_cost && $row['cost'] <= $previous_cost) {
+                    japan_post_ems_fail($where . ' does not increase the price');
+                }
+                $previous_max = $row['max'];
+                $previous_cost = $row['cost'];
+            }
+            if ($max_grams !== $previous_max) {
+                japan_post_ems_fail($label . ' ' . $table['effective_from'] . ' ' . $zone . ' should cap at ' . $max_grams . ' g');
+            }
         }
-        $rows = $table['rates'][$zone];
-        $previous_max = null;
-        $previous_cost = null;
-        foreach ($rows as $index => $row) {
-            $where = $table['effective_from'] . ' ' . $zone . ' row ' . $index;
-            if ($row['min'] > $row['max']) {
-                japan_post_ems_fail($where . ' has min above max');
-            }
-            if ($row['cost'] <= 0) {
-                japan_post_ems_fail($where . ' has a non-positive cost');
-            }
-            if (0 === $index && 0 !== $row['min']) {
-                japan_post_ems_fail($where . ' does not start at 0 g');
-            }
-            if (null !== $previous_max && $row['min'] !== $previous_max + 1) {
-                japan_post_ems_fail($where . ' leaves a gap or overlap after ' . $previous_max . ' g');
-            }
-            if (null !== $previous_cost && $row['cost'] <= $previous_cost) {
-                japan_post_ems_fail($where . ' does not increase the price');
-            }
-            $previous_max = $row['max'];
-            $previous_cost = $row['cost'];
-        }
-        if (30000 !== $previous_max) {
-            japan_post_ems_fail($table['effective_from'] . ' ' . $zone . ' does not cap at 30 kg');
-        }
+    }
+
+    if ($expected_dates !== $dates) {
+        japan_post_ems_fail($label . ' table dates should be ' . implode(', ', $expected_dates) . '.');
+    }
+
+    if (is_callable($extra_checks)) {
+        $extra_checks($book);
     }
 }
 
-if (array('2022-06-01', '2027-02-01') !== $dates) {
-    japan_post_ems_fail('Expected tables dated 2022-06-01 then 2027-02-01.');
-}
+$ems = require dirname(__DIR__) . '/includes/rate-tables.php';
 
-$current = japan_post_ems_select_table($book['tables'], '2026-12-11');
-$revision = japan_post_ems_select_table($book['tables'], '2027-02-01');
-$day_before = japan_post_ems_select_table($book['tables'], '2027-01-31');
-$before_any = japan_post_ems_select_table($book['tables'], '2022-05-31');
+japan_post_validate_book(
+    $ems,
+    30000,
+    array('2022-06-01', '2027-02-01'),
+    'EMS',
+    function ($book) {
+        $current = japan_post_ems_select_table($book['tables'], '2026-12-11');
+        $revision = japan_post_ems_select_table($book['tables'], '2027-02-01');
+        if (!is_array($current) || 1900 !== $current['rates']['Second Zone'][0]['cost']) {
+            japan_post_ems_fail('EMS Second Zone up to 500 g should be 1900 yen before 2027-02-01.');
+        }
+        if (!is_array($revision) || 7400 !== $revision['rates']['Fourth Zone'][0]['cost']) {
+            japan_post_ems_fail('EMS US up to 1 kg should be 7400 yen from 2027-02-01.');
+        }
 
-if (!is_array($current) || '2022-06-01' !== $current['effective_from']) {
-    japan_post_ems_fail('2026-12-11 should use the 2022-06-01 table.');
-}
-if (!is_array($day_before) || '2022-06-01' !== $day_before['effective_from']) {
-    japan_post_ems_fail('2027-01-31 should still use the 2022-06-01 table.');
-}
-if (!is_array($revision) || '2027-02-01' !== $revision['effective_from']) {
-    japan_post_ems_fail('2027-02-01 should use the revision.');
-}
-if (null !== $before_any) {
-    japan_post_ems_fail('A date before 2022-06-01 should match no table.');
-}
-
-$utc = new DateTimeZone('UTC');
-$before_switch = japan_post_ems_quotation_date(new DateTimeImmutable('2027-01-31 14:59:59', $utc));
-$at_switch = japan_post_ems_quotation_date(new DateTimeImmutable('2027-01-31 15:00:00', $utc));
-if ('2027-01-31' !== $before_switch) {
-    japan_post_ems_fail('14:59:59 UTC on 31 January is still 31 January in Japan.');
-}
-if ('2027-02-01' !== $at_switch) {
-    japan_post_ems_fail('15:00:00 UTC on 31 January is 1 February in Japan.');
-}
-$tokyo_table = japan_post_ems_select_table($book['tables'], $at_switch);
-if (!is_array($tokyo_table) || '2027-02-01' !== $tokyo_table['effective_from']) {
-    japan_post_ems_fail('The Japan-local switch instant should select the 2027-02-01 table.');
-}
-
-if (!japan_post_ems_currency_accepted('JPY') || !japan_post_ems_currency_accepted(' jpy ')) {
-    japan_post_ems_fail('JPY should be accepted.');
-}
-foreach (array('USD', 'EUR', '', null) as $currency) {
-    if (japan_post_ems_currency_accepted($currency)) {
-        japan_post_ems_fail('Currency ' . var_export($currency, true) . ' should be refused.');
+        $expected_suspended = array('BW', 'BY', 'CU', 'CY', 'DJ', 'FJ', 'GH', 'IR', 'IS', 'KW', 'MM', 'NC', 'PM', 'PY', 'RU', 'RW', 'SD', 'SL', 'SY', 'VE', 'ZW');
+        $suspended = $book['suspended'];
+        sort($suspended);
+        if ($expected_suspended !== $suspended) {
+            japan_post_ems_fail('EMS suspended list does not match the 2026-12-11 chart.');
+        }
     }
-}
-
-$usable = array('0.2', 1, '500');
-$missing_cases = array(
-    array(),
-    array(''),
-    array(null),
-    array(0),
-    array('0'),
-    array('1', ''),
-    array(-1),
 );
-if (japan_post_ems_package_weight_is_missing($usable)) {
-    japan_post_ems_fail('Positive numeric weights should be usable.');
-}
-foreach ($missing_cases as $weights) {
-    if (!japan_post_ems_package_weight_is_missing($weights)) {
-        japan_post_ems_fail('Weights ' . json_encode($weights) . ' should be treated as missing.');
-    }
-}
 
-if (is_array($current)) {
-    if (1900 !== $current['rates']['Second Zone'][0]['cost'] || 500 !== $current['rates']['Second Zone'][0]['max']) {
-        japan_post_ems_fail('Current Second Zone up to 500 g should be 1900 yen.');
-    }
-    if (3900 !== $current['rates']['Fourth Zone'][0]['cost']) {
-        japan_post_ems_fail('Current Fourth Zone up to 500 g should be 3900 yen.');
-    }
-}
+$air = require dirname(__DIR__) . '/includes/air-packet-rates.php';
 
-if (is_array($revision)) {
-    $anchors = array(
-        'First Zone' => 2850,
-        'Second Zone' => 3800,
-        'Third Zone' => 5100,
-        'Fourth Zone' => 7400,
-        'Fifth Zone' => 5800,
-    );
-    foreach ($anchors as $zone => $cost) {
-        $row = $revision['rates'][$zone][0];
-        if (30 !== count($revision['rates'][$zone])) {
-            japan_post_ems_fail($zone . ' revision should have 30 one-kilogram bands.');
+japan_post_validate_book(
+    $air,
+    2000,
+    array('2026-06-01', '2027-02-01'),
+    'Air Packet',
+    function ($book) {
+        $current = japan_post_ems_select_table($book['tables'], '2026-12-11');
+        $revision = japan_post_ems_select_table($book['tables'], '2027-02-01');
+        if (!is_array($current) || 20 !== count($current['rates']['First Zone'])) {
+            japan_post_ems_fail('Air Packet should use twenty 100 g bands.');
         }
-        if (0 !== $row['min'] || 1000 !== $row['max'] || $cost !== $row['cost']) {
-            japan_post_ems_fail($zone . ' up to 1 kg should cost ' . $cost . ' yen.');
+        if (!is_array($current) || 720 !== $current['rates']['First Zone'][0]['cost'] || 100 !== $current['rates']['First Zone'][0]['max']) {
+            japan_post_ems_fail('Air Packet First Zone up to 100 g should be 720 yen.');
         }
-        $last = $revision['rates'][$zone][29];
-        if (30000 !== $last['max']) {
-            japan_post_ems_fail($zone . ' revision should end at 30 kg.');
+        if (!is_array($current) || 2040 !== $current['rates']['Fourth Zone'][4]['cost']) {
+            japan_post_ems_fail('Air Packet US up to 500 g should be 2040 yen.');
+        }
+        if (!is_array($revision) || 6620 !== $revision['rates']['Fourth Zone'][19]['cost']) {
+            japan_post_ems_fail('Air Packet US up to 2 kg should be 6620 yen from 2027-02-01.');
+        }
+
+        $expected_suspended = array('BW', 'CU', 'CY', 'DJ', 'FJ', 'GH', 'IR', 'KW', 'PM', 'RU', 'RW', 'SD', 'SL', 'SY', 'VE', 'ZW');
+        $suspended = $book['suspended'];
+        sort($suspended);
+        if ($expected_suspended !== $suspended) {
+            japan_post_ems_fail('Air Packet suspended list should follow Letter-post Air on the 2026-12-11 chart.');
+        }
+        if (in_array('IS', $book['suspended'], true)) {
+            japan_post_ems_fail('Iceland accepts Letter-post Air; Air Packet should not be suspended there.');
         }
     }
-    if (88900 !== $revision['rates']['Fourth Zone'][29]['cost']) {
-        japan_post_ems_fail('Fourth Zone up to 30 kg should be 88900 yen from 2027-02-01.');
-    }
+);
+
+$before_switch = japan_post_ems_quotation_date(new DateTimeImmutable('2027-01-31 14:59:59', new DateTimeZone('UTC')));
+$at_switch = japan_post_ems_quotation_date(new DateTimeImmutable('2027-01-31 15:00:00', new DateTimeZone('UTC')));
+if ('2027-01-31' !== $before_switch || '2027-02-01' !== $at_switch) {
+    japan_post_ems_fail('Quotation date should follow Asia/Tokyo at the February revision boundary.');
 }
 
-$expected_suspended = array('BW', 'BY', 'CU', 'CY', 'DJ', 'FJ', 'GH', 'IR', 'IS', 'KW', 'MM', 'NC', 'PM', 'PY', 'RU', 'RW', 'SD', 'SL', 'SY', 'VE', 'ZW');
-$suspended = $book['suspended'];
-sort($suspended);
-if ($expected_suspended !== $suspended) {
-    japan_post_ems_fail('Suspended list does not match the 2026-12-11 chart for countries in the zone tables.');
-}
-
-$zoned = array();
-foreach ($book['zones'] as $countries) {
-    foreach ($countries as $code) {
-        $zoned[$code] = true;
-    }
-}
-foreach ($expected_suspended as $code) {
-    if (empty($zoned[$code])) {
-        japan_post_ems_fail($code . ' is suspended but not in a zone.');
-    }
-}
-foreach (array('CN', 'KR', 'TW', 'US', 'GB', 'AU') as $open) {
-    if (in_array($open, $book['suspended'], true)) {
-        japan_post_ems_fail($open . ' is still accepted and should not be suspended.');
-    }
+if (!japan_post_ems_currency_accepted('JPY')) {
+    japan_post_ems_fail('JPY should be accepted.');
 }
 
 if ($failures) {

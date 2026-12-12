@@ -2,8 +2,8 @@
 /**
  * Plugin Name: Japan Post EMS for WooCommerce
  * Plugin URI: https://github.com/raphaelsuzuki/japan-post-ems-for-woocommerce/
- * Description: Adds Japan Post's EMS rates for WooCommerce
- * Version: 0.3.2
+ * Description: Japan Post EMS and International Air Packet shipping rates for WooCommerce
+ * Version: 0.4.0
  * Author: Raphael Suzuki
  * Author URI: https://github.com/raphaelsuzuki/
  * License: GPLv3
@@ -30,7 +30,7 @@ function japan_post_ems_load_textdomain()
 add_action('admin_notices', 'japan_post_ems_currency_admin_notice');
 
 /**
- * Warn in wp-admin when EMS is hidden because the store currency is not yen.
+ * Warn in wp-admin when Japan Post methods are hidden because the store currency is not yen.
  */
 function japan_post_ems_currency_admin_notice()
 {
@@ -39,7 +39,7 @@ function japan_post_ems_currency_admin_notice()
     }
 
     if (!function_exists('japan_post_ems_currency_accepted')) {
-        include plugin_dir_path(__FILE__) . 'includes/rate-tables.php';
+        require_once plugin_dir_path(__FILE__) . 'includes/helpers.php';
     }
 
     $currency = get_option('woocommerce_currency');
@@ -51,7 +51,7 @@ function japan_post_ems_currency_admin_notice()
     echo esc_html(
         sprintf(
             /* translators: %s: store currency code */
-            __('Japan Post EMS rates are in Japanese yen. The store currency is %s, so the method is hidden at checkout.', 'japan-post-ems'),
+            __('Japan Post shipping rates are in Japanese yen. The store currency is %s, so EMS and Air Packet are hidden at checkout.', 'japan-post-ems'),
             $currency ? $currency : __('unset', 'japan-post-ems')
         )
     );
@@ -73,33 +73,43 @@ function initialize_japan_post_ems()
         include_once WP_PLUGIN_DIR . '/woocommerce/includes/abstracts/abstract-wc-shipping-method.php';
     }
 
-    add_filter('woocommerce_shipping_methods', 'add_japan_post_ems_methods');
+    add_filter('woocommerce_shipping_methods', 'add_japan_post_shipping_methods');
 
     /**
-     * Japan Post EMS Shipping Method Class.
+     * Shared tariff-table shipping method (EMS, Air Packet, and similar).
      */
-    class Japan_Post_EMS extends WC_Shipping_Method
+    abstract class Japan_Post_Zone_Rates extends WC_Shipping_Method
     {
         /**
-         * Rate book: zones, dated tables, and suspended country codes.
+         * Rate book loaded from includes/.
          *
          * @var array
          */
         protected $data;
 
         /**
-         * Constructor for the shipping class.
+         * Filter name for the rate book.
          *
-         * @param int    $instance_id Instance id from the shipping zone, or 0.
-         * @param string $id          Unique ID for the shipping method.
-         * @param string $title       Title for the shipping method.
-         * @param string $description Description for the shipping method.
+         * @var string
          */
-        public function __construct($instance_id, $id, $title, $description)
+        protected $rates_filter_name;
+
+        /**
+         * Constructor.
+         *
+         * @param int    $instance_id         Instance id from the shipping zone, or 0.
+         * @param string $id                  Method id.
+         * @param string $title               Method title.
+         * @param string $description         Method description for the zone picker.
+         * @param string $book_relative_path  Path to the rate book under the plugin root.
+         * @param string $rates_filter_name   Filter hook for the rate book.
+         */
+        public function __construct($instance_id, $id, $title, $description, $book_relative_path, $rates_filter_name)
         {
             $this->id = $id;
             $this->method_title = __($title, 'japan-post-ems');
             $this->method_description = __($description, 'japan-post-ems');
+            $this->rates_filter_name = $rates_filter_name;
             $this->supports = array(
                 'shipping-zones',
                 'instance-settings',
@@ -109,15 +119,27 @@ function initialize_japan_post_ems()
             $this->init_form_fields();
             $this->instance_form_fields = $this->form_fields;
 
-            // WooCommerce passes the zone instance id as the constructor argument.
             parent::__construct($instance_id);
 
             $this->enabled = $this->get_option('enabled');
             $this->title = $this->get_option('title');
 
-            // Load the dated rate book. Filters are applied per calculation.
-            $this->data = include plugin_dir_path(__FILE__) . 'includes/rate-tables.php';
+            $this->data = include plugin_dir_path(__FILE__) . $book_relative_path;
         }
+
+        /**
+         * Customer notice when a line item has no positive weight.
+         *
+         * @return string
+         */
+        abstract protected function missing_weight_notice();
+
+        /**
+         * Customer notice when the parcel exceeds this method's maximum weight.
+         *
+         * @return string
+         */
+        abstract protected function overweight_notice();
 
         /**
          * Initialize form fields for the shipping method settings.
@@ -128,7 +150,7 @@ function initialize_japan_post_ems()
                 'enabled' => array(
                     'title' => __('Enable/Disable', 'japan-post-ems'),
                     'type' => 'checkbox',
-                    'description' => __('Enable the Japan Post EMS shipping method.', 'japan-post-ems'),
+                    'description' => __('Enable this Japan Post shipping method for this zone.', 'japan-post-ems'),
                     'default' => 'yes',
                 ),
                 'title' => array(
@@ -176,7 +198,7 @@ function initialize_japan_post_ems()
             $zone_key = $this->get_zone_for_country($country, isset($book['zones']) ? $book['zones'] : array());
 
             if (!$zone_key || !isset($table['rates'][$zone_key])) {
-                return; // Country not supported or no rates defined.
+                return;
             }
 
             if (empty($package['contents']) || !is_array($package['contents'])) {
@@ -185,7 +207,7 @@ function initialize_japan_post_ems()
 
             $line_weights = $this->get_line_weights($package);
             if (japan_post_ems_package_weight_is_missing($line_weights)) {
-                $this->add_customer_notice(__('Japan Post EMS needs a weight greater than zero for every item in this shipment.', 'japan-post-ems'));
+                $this->add_customer_notice($this->missing_weight_notice());
                 return;
             }
 
@@ -195,26 +217,21 @@ function initialize_japan_post_ems()
             $applied_cost = null;
             $is_overweight = false;
 
-            // Find the applicable rate in the table.
             foreach ($rates as $row) {
                 if ($total_weight_grams >= $row['min'] && $total_weight_grams <= $row['max']) {
                     $applied_cost = $row['cost'];
                     break;
                 }
 
-                // Track if we are over the absolute maximum defined for this zone.
                 if ($total_weight_grams > $row['max']) {
                     $is_overweight = true;
                 } else {
-                    // If we are below the min of a bracket and didn't find a match yet,
-                    // we continue (though tables are usually contiguous).
                     $is_overweight = false;
                 }
             }
 
-            // If we didn't find a match but exceed the last bracket's max.
             if (null === $applied_cost && $is_overweight) {
-                $this->add_customer_notice(__('The total weight of your order exceeds the maximum limit for Japan Post EMS.', 'japan-post-ems'));
+                $this->add_customer_notice($this->overweight_notice());
                 return;
             }
 
@@ -222,8 +239,7 @@ function initialize_japan_post_ems()
                 $this->add_rate(
                     array(
                         'id' => $this->id . '_' . sanitize_title($zone_key),
-                        /* translators: %s: zone name */
-                        'label' => sprintf('%s (%s)', $this->get_option('title'), __($zone_key, 'japan-post-ems')), // phpcs:ignore WordPress.WP.I18n.NonSingularStringLiteralText
+                        'label' => $this->get_option('title'),
                         'cost' => $applied_cost,
                         'taxes' => false,
                     )
@@ -232,22 +248,13 @@ function initialize_japan_post_ems()
         }
 
         /**
-         * Rate book after japan_post_ems_rates. A non-array return yields no rates.
+         * Rate book after the service filter. A non-array return yields no rates.
          *
          * @return array
          */
         private function get_rate_book()
         {
-            /**
-             * Filter the EMS rate book before a rate is chosen.
-             *
-             * The book has zones (zone name => ISO codes), tables (each with
-             * effective_from as Y-m-d and rates), and suspended (ISO codes Japan
-             * Post is not accepting). Return the book to use.
-             *
-             * @param array $book Rate book from includes/rate-tables.php.
-             */
-            $book = apply_filters('japan_post_ems_rates', $this->data);
+            $book = apply_filters($this->rates_filter_name, $this->data);
             return is_array($book) ? $book : array();
         }
 
@@ -331,17 +338,14 @@ function initialize_japan_post_ems()
                     return $total_weight;
             }
         }
-
     }
 
     /**
-     * Concrete implementation of the Japan Post EMS Shipping method.
+     * Japan Post EMS.
      */
-    class Japan_Post_EMS_Shipping extends Japan_Post_EMS
+    class Japan_Post_EMS_Shipping extends Japan_Post_Zone_Rates
     {
         /**
-         * Constructor.
-         *
          * @param int $instance_id Instance id from the shipping zone, or 0.
          */
         public function __construct($instance_id = 0)
@@ -350,21 +354,76 @@ function initialize_japan_post_ems()
                 $instance_id,
                 'japan_post_ems',
                 'Japan Post EMS',
-                'Adds Japan Post EMS shipping method for WooCommerce'
+                'Express mail up to 30 kg with tracking.',
+                'includes/rate-tables.php',
+                'japan_post_ems_rates'
             );
+        }
+
+        /**
+         * @return string
+         */
+        protected function missing_weight_notice()
+        {
+            return __('Japan Post EMS needs a weight greater than zero for every item in this shipment.', 'japan-post-ems');
+        }
+
+        /**
+         * @return string
+         */
+        protected function overweight_notice()
+        {
+            return __('The total weight of your order exceeds the maximum limit for Japan Post EMS.', 'japan-post-ems');
         }
     }
 
     /**
-     * Add the Japan Post EMS shipping method to WooCommerce.
-     *
-     * @param array $methods Existing shipping methods.
-     * @return array Modified shipping methods.
+     * Japan Post International Air Packet.
      */
-    function add_japan_post_ems_methods($methods)
+    class Japan_Post_Air_Packet_Shipping extends Japan_Post_Zone_Rates
     {
-        $methods['japan_post_ems'] = 'Japan_Post_EMS_Shipping';
-        return $methods;
+        /**
+         * @param int $instance_id Instance id from the shipping zone, or 0.
+         */
+        public function __construct($instance_id = 0)
+        {
+            parent::__construct(
+                $instance_id,
+                'japan_post_air_packet',
+                'Japan Post Air Packet',
+                'Trackable mailbox delivery for parcels up to 2 kg.',
+                'includes/air-packet-rates.php',
+                'japan_post_air_packet_rates'
+            );
+        }
+
+        /**
+         * @return string
+         */
+        protected function missing_weight_notice()
+        {
+            return __('Japan Post Air Packet needs a weight greater than zero for every item in this shipment.', 'japan-post-ems');
+        }
+
+        /**
+         * @return string
+         */
+        protected function overweight_notice()
+        {
+            return __('The total weight of your order exceeds the 2 kg limit for Japan Post Air Packet.', 'japan-post-ems');
+        }
     }
 
+    /**
+     * Register Japan Post shipping methods.
+     *
+     * @param array $methods Existing shipping methods.
+     * @return array
+     */
+    function add_japan_post_shipping_methods($methods)
+    {
+        $methods['japan_post_ems'] = 'Japan_Post_EMS_Shipping';
+        $methods['japan_post_air_packet'] = 'Japan_Post_Air_Packet_Shipping';
+        return $methods;
+    }
 }
