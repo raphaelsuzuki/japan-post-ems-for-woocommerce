@@ -231,7 +231,10 @@ function initialize_japan_post_ems()
             }
 
             if (null === $applied_cost && $is_overweight) {
-                $this->add_customer_notice($this->overweight_notice());
+                $overweight_notice = $this->overweight_notice();
+                if ('' !== $overweight_notice) {
+                    $this->add_customer_notice($overweight_notice);
+                }
                 return;
             }
 
@@ -410,7 +413,7 @@ function initialize_japan_post_ems()
          */
         protected function overweight_notice()
         {
-            return __('The total weight of your order exceeds the 2 kg limit for Japan Post Air Packet.', 'japan-post-ems');
+            return '';
         }
     }
 
